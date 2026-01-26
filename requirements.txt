@@ -1,0 +1,7 @@
+pandas
+google-generativeai
+python-dotenv
+scikit-learn
+tqdm
+streamlit
+google-genai
