@@ -5,3 +5,5 @@ scikit-learn
 tqdm
 streamlit
 google-genai
+qdrant-client
+streamlit-authenticator

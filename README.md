@@ -90,7 +90,8 @@ Model: `gemini-2.0-flash` via the GenerativeModel interface.
   - `python local_rag_search.py ask --index-dir index --q "your question" --k 5 --log-file rag.log`
 
 Environment:
-- `.env` must contain `GOOGLE_AI_STUDIO_API_KEY`.
+- For local CLI: `.env` must contain `GOOGLE_AI_STUDIO_API_KEY`.
+- For Streamlit apps: use server-side secrets (Streamlit Cloud or `.streamlit/secrets.toml`).
 
 ## Design Notes
 - Cleaning: Empty strings are converted to null across fields before processing, preventing empty metadata values from polluting embeddings.
@@ -121,3 +122,50 @@ Environment:
 - `requirements.txt` — dependencies.
 - `index/` — saved embedding matrix and records after build.
 - `rag.log` — logs for all CLI commands.
+
+## Deployment (Streamlit Cloud)
+- Add these secrets in Streamlit Cloud (or copy `.streamlit/secrets.example.toml` to `.streamlit/secrets.toml` locally and fill values):
+
+  - `GOOGLE_AI_STUDIO_API_KEY`: Gemini API key
+  - `QDRANT_URL`: your Qdrant Cloud endpoint
+  - `QDRANT_API_KEY`: Qdrant API key (if required)
+  - `QDRANT_COLLECTION`: collection name (e.g., `telegram_posts`)
+  - Auth secrets:
+    - `AUTH_NAMES`: array of full names
+    - `AUTH_USERNAMES`: array of usernames
+    - `AUTH_HASHED_PASSWORDS`: array of bcrypt hashes
+    - `AUTH_COOKIE_NAME`, `AUTH_SIGNATURE_KEY`, `AUTH_COOKIE_EXPIRY_DAYS`
+
+### Generating hashed passwords
+Use this snippet to generate bcrypt hashes for your passwords, then paste them into secrets:
+
+```python
+import streamlit_authenticator as stauth
+plain_passwords = ["password_for_alice", "password_for_bob"]
+hashed = [stauth.Hasher.hash(p) for p in plain_passwords]
+print(hashed)
+```
+
+### Secure defaults in the apps
+- The apps do not expose API keys in the UI; they read from secrets/env only.
+- Basic auth is enforced via `streamlit-authenticator`.
+- Qdrant endpoint and keys come from secrets; no client-side leakage.
+
+### Launch (Streamlit Cloud)
+- Choose the app entrypoint:
+  - Local index app: `app.py`
+  - Qdrant-backed app: `app_qdrant.py`
+- Ensure the corresponding secrets are configured, then deploy.
+
+### Local environment (without secrets.toml)
+The apps also accept AUTH_* via environment variables (CSV or JSON array strings). Example (PowerShell):
+
+```powershell
+$env:AUTH_NAMES = "Alice Doe,Bob Smith"
+$env:AUTH_USERNAMES = "alice,bob"
+$env:AUTH_HASHED_PASSWORDS = "$2b$12$HASH_FOR_ALICE,$2b$12$HASH_FOR_BOB"
+$env:GOOGLE_AI_STUDIO_API_KEY = "YOUR_GEMINI_API_KEY"
+$env:QDRANT_URL = "https://YOUR-CLUSTER.qdrant.tech"
+$env:QDRANT_API_KEY = "YOUR_QDRANT_API_KEY"
+$env:QDRANT_COLLECTION = "telegram_posts"
+```

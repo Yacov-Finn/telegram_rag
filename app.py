@@ -2,7 +2,9 @@ import os
 import json
 import numpy as np
 import streamlit as st
+import streamlit_authenticator as stauth
 import google.generativeai as genai
+from dotenv import load_dotenv
 
 
 def l2_normalize(v: np.ndarray, eps: float = 1e-12) -> np.ndarray:
@@ -51,11 +53,142 @@ def generate_answer(query: str, contexts, model: str = "gemini-2.0-flash") -> st
     return getattr(resp, "text", "")
 
 
+load_dotenv()
 st.set_page_config(page_title="Telegram RAG", layout="wide")
+
+# --- Authentication ---
+def get_secret(name: str, default: str | None = None):
+    # Try Streamlit secrets: top-level and common nested sections via indexing
+    try:
+        try:
+            v = st.secrets[name]  # type: ignore[index]
+            return v
+        except Exception:
+            pass
+        for section in ("secrets", "auth"):
+            try:
+                sec = st.secrets[section]  # type: ignore[index]
+                if isinstance(sec, dict) and name in sec:
+                    return sec[name]
+            except Exception:
+                pass
+    except Exception:
+        pass
+    # Fallback to environment
+    return os.getenv(name, default)
+
+def get_secret_list(name: str):
+    # Try Streamlit secrets first (top-level and nested sections) via indexing
+    try:
+        candidates = []
+        try:
+            v = st.secrets[name]  # type: ignore[index]
+            candidates.append(v)
+        except Exception:
+            pass
+        for section in ("secrets", "auth"):
+            try:
+                sec = st.secrets[section]  # type: ignore[index]
+                if isinstance(sec, dict) and name in sec:
+                    candidates.append(sec[name])
+            except Exception:
+                pass
+        for v in candidates:
+            if isinstance(v, list):
+                return list(v)
+            if isinstance(v, str) and v.strip():
+                import json as _json
+                try:
+                    parsed = _json.loads(v)
+                    if isinstance(parsed, list):
+                        return parsed
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    # Fallback to env var: support JSON list or comma-separated
+    env_v = os.getenv(name, "")
+    if env_v:
+        env_v = env_v.strip()
+        # JSON list
+        if env_v.startswith("["):
+            import json as _json
+            try:
+                parsed = _json.loads(env_v)
+                if isinstance(parsed, list):
+                    return parsed
+            except Exception:
+                pass
+        # Comma-separated
+        return [s.strip() for s in env_v.split(",") if s.strip()]
+    return []
+
+def authenticate():
+    # Simple password gate first (optional): if APP_PASSWORD is set, use it and skip multi-user auth
+    app_pw = str(get_secret("APP_PASSWORD", ""))
+    if app_pw:
+        if not st.session_state.get("auth_ok"):
+            with st.form("app_password_form"):
+                pw = st.text_input("Enter app password", type="password")
+                submit = st.form_submit_button("Enter")
+            if submit:
+                if pw == app_pw:
+                    st.session_state["auth_ok"] = True
+                else:
+                    st.error("Incorrect password")
+        if not st.session_state.get("auth_ok"):
+            st.stop()
+        return
+
+    names = get_secret_list("AUTH_NAMES")
+    usernames = get_secret_list("AUTH_USERNAMES")
+    hashed_passwords = get_secret_list("AUTH_HASHED_PASSWORDS")
+    cookie_name = get_secret("AUTH_COOKIE_NAME", "telegram_rag_auth")
+    signature_key = get_secret("AUTH_SIGNATURE_KEY", "supersecret")
+    expiry_days = int(get_secret("AUTH_COOKIE_EXPIRY_DAYS", 30))
+
+    # Optional debug (safe): show lengths only
+    debug = str(get_secret("AUTH_DEBUG", "")).lower() in ("1", "true", "yes")
+    if debug:
+        try:
+            st.info(f"Auth config lengths — names={len(names)}, usernames={len(usernames)}, hashed={len(hashed_passwords)}")
+        except Exception:
+            pass
+
+    # If APP_PASSWORD not set and AUTH_* not provided, continue without auth (useful for internal testing)
+    if not (names and usernames and hashed_passwords):
+        return
+    if not (len(names) == len(usernames) == len(hashed_passwords)):
+        st.error("Auth lists must have the same length: AUTH_NAMES, AUTH_USERNAMES, AUTH_HASHED_PASSWORDS.")
+        st.stop()
+
+    # Build credentials dict expected by streamlit-authenticator
+    credentials = {"usernames": {}}
+    for n, u, p in zip(names, usernames, hashed_passwords):
+        credentials["usernames"][u] = {"name": n, "password": p}
+
+    authenticator = stauth.Authenticate(
+        credentials,
+        cookie_name,
+        signature_key,
+        cookie_expiry_days=expiry_days,
+    )
+    name, auth_status, username = authenticator.login("Login", "main")
+    if auth_status is False:
+        st.error("Username/password incorrect")
+        st.stop()
+    if auth_status is None:
+        st.warning("Please enter your username and password")
+        st.stop()
+    st.sidebar.write(f"Signed in as {name}")
+    authenticator.logout("Logout", "sidebar")
+
+authenticate()
+
 st.title("Telegram RAG — Local Retrieval")
 
-api_key = st.text_input("Google AI Studio API Key", type="password", value=os.getenv("GOOGLE_AI_STUDIO_API_KEY", ""))
-index_dir = st.text_input("Index directory", value="index")
+api_key = get_secret("GOOGLE_AI_STUDIO_API_KEY", "")
+index_dir = get_secret("INDEX_DIR", "index")
 
 col1, col2 = st.columns(2)
 with col1:
@@ -68,7 +201,7 @@ run_answer = st.button("Generate Answer")
 
 if run_retrieval or run_answer:
     if not api_key:
-        st.error("Please provide GOOGLE_AI_STUDIO_API_KEY")
+        st.error("Missing GOOGLE_AI_STUDIO_API_KEY secret")
     else:
         try:
             configure_genai(api_key)

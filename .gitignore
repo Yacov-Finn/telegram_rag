@@ -79,3 +79,6 @@ har-embed.json
 index/
 posts_overview.csv
 
+# Streamlit local secrets (do not commit real secrets)
+.streamlit/secrets.toml
+
