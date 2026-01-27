@@ -5,6 +5,13 @@ import streamlit as st
 import streamlit_authenticator as stauth
 import google.generativeai as genai
 from dotenv import load_dotenv
+import os as _os
+import typing as _t
+
+try:
+    import tomllib as _toml  # Python 3.11+
+except Exception:
+    import tomli as _toml    # Python 3.10 fallback
 
 
 def l2_normalize(v: np.ndarray, eps: float = 1e-12) -> np.ndarray:
@@ -57,6 +64,19 @@ load_dotenv()
 st.set_page_config(page_title="Telegram RAG", layout="wide")
 
 # --- Authentication ---
+def _load_local_secrets_toml() -> dict:
+    try:
+        base_dir = _os.path.dirname(__file__)
+        path = _os.path.join(base_dir, ".streamlit", "secrets.toml")
+        if _os.path.exists(path):
+            with open(path, "rb") as f:
+                return _toml.load(f) or {}
+    except Exception:
+        pass
+    return {}
+
+_LOCAL_SECRETS = _load_local_secrets_toml()
+
 def get_secret(name: str, default: str | None = None):
     # Try Streamlit secrets: top-level and common nested sections via indexing
     try:
@@ -72,6 +92,16 @@ def get_secret(name: str, default: str | None = None):
                     return sec[name]
             except Exception:
                 pass
+    except Exception:
+        pass
+    # Try local secrets.toml (top-level and nested sections)
+    try:
+        if name in _LOCAL_SECRETS:
+            return _LOCAL_SECRETS.get(name)
+        for section in ("secrets", "auth"):
+            sec = _LOCAL_SECRETS.get(section)
+            if isinstance(sec, dict) and name in sec:
+                return sec.get(name)
     except Exception:
         pass
     # Fallback to environment
@@ -93,6 +123,28 @@ def get_secret_list(name: str):
                     candidates.append(sec[name])
             except Exception:
                 pass
+        for v in candidates:
+            if isinstance(v, list):
+                return list(v)
+            if isinstance(v, str) and v.strip():
+                import json as _json
+                try:
+                    parsed = _json.loads(v)
+                    if isinstance(parsed, list):
+                        return parsed
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    # Try local secrets.toml
+    try:
+        candidates = []
+        if name in _LOCAL_SECRETS:
+            candidates.append(_LOCAL_SECRETS.get(name))
+        for section in ("secrets", "auth"):
+            sec = _LOCAL_SECRETS.get(section)
+            if isinstance(sec, dict) and name in sec:
+                candidates.append(sec.get(name))
         for v in candidates:
             if isinstance(v, list):
                 return list(v)

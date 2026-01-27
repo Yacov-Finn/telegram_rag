@@ -130,7 +130,9 @@ Environment:
   - `QDRANT_URL`: your Qdrant Cloud endpoint
   - `QDRANT_API_KEY`: Qdrant API key (if required)
   - `QDRANT_COLLECTION`: collection name (e.g., `telegram_posts`)
-  - Auth secrets:
+  - Minimal access gate (recommended):
+    - `APP_PASSWORD`: single shared password required to use the app
+  - Optional multi-user auth:
     - `AUTH_NAMES`: array of full names
     - `AUTH_USERNAMES`: array of usernames
     - `AUTH_HASHED_PASSWORDS`: array of bcrypt hashes
@@ -157,6 +159,13 @@ print(hashed)
   - Qdrant-backed app: `app_qdrant.py`
 - Ensure the corresponding secrets are configured, then deploy.
 
+### Step-by-step Remote Deploy (Cloud)
+1. Push your repo/branch with all changes.
+2. In Streamlit Cloud, create a new app. Select the repo, branch, and entry file (prefer [app_qdrant.py](app_qdrant.py)).
+3. Open the app’s Settings → Secrets and add:
+   - `APP_PASSWORD`, `GOOGLE_AI_STUDIO_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`.
+4. Deploy. Colleagues will enter the `APP_PASSWORD` in the browser; API keys remain server-side.
+
 ### Local environment (without secrets.toml)
 The apps also accept AUTH_* via environment variables (CSV or JSON array strings). Example (PowerShell):
 
@@ -169,3 +178,41 @@ $env:QDRANT_URL = "https://YOUR-CLUSTER.qdrant.tech"
 $env:QDRANT_API_KEY = "YOUR_QDRANT_API_KEY"
 $env:QDRANT_COLLECTION = "telegram_posts"
 ```
+
+Or keep secrets in `.env` (apps call `load_dotenv()`):
+
+```env
+APP_PASSWORD=your_shared_password
+GOOGLE_AI_STUDIO_API_KEY=your_gemini_key
+QDRANT_URL=https://YOUR-CLUSTER.qdrant.tech
+QDRANT_API_KEY=your_qdrant_key
+QDRANT_COLLECTION=telegram_posts
+```
+
+Run locally:
+
+```powershell
+C:\Users\user\Desktop\telegram_rag\.venv\Scripts\python.exe -m streamlit run app_qdrant.py
+```
+
+### Uploading Vectors to Qdrant
+After building the local index, upload to Qdrant:
+
+```powershell
+C:\Users\user\Desktop\telegram_rag\.venv\Scripts\python.exe qdrant_upload.py --index-dir index --collection telegram_posts --recreate
+```
+
+### Alternatives
+- Hugging Face Spaces:
+  - Create a Streamlit Space, connect the repo or upload code, set the same Secrets.
+- Render / Docker:
+  - Deploy with env vars and command:
+
+```bash
+streamlit run app_qdrant.py --server.port $PORT --server.headless true
+```
+
+### Security Notes
+- Prefer `APP_PASSWORD` for simple access gating; multi-user auth available but optional.
+- Keep keys in server-side Secrets or `.env`; never paste API keys into the browser.
+- Limit GitHub access to “Only select repositories” when connecting Streamlit Cloud.
