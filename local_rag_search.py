@@ -8,6 +8,11 @@ from tqdm import tqdm
 from dotenv import load_dotenv
 from sklearn.neighbors import NearestNeighbors
 import google.generativeai as genai
+try:
+    # New Google GenAI SDK (preferred for text-embedding-001)
+    from google import genai as genai2
+except Exception:
+    genai2 = None  # type: ignore
 
 
 def empty_to_none(obj: Any) -> Any:
@@ -93,24 +98,67 @@ def load_index(index_dir: str) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
     return X, records
 
 
+_GENAI2_CLIENT = None
+
+
 def configure_genai():
     load_dotenv()
     api_key = os.getenv("GOOGLE_AI_STUDIO_API_KEY")
     if not api_key:
         raise RuntimeError("GOOGLE_AI_STUDIO_API_KEY not set in environment/.env")
+    # Configure legacy SDK for generation calls
     genai.configure(api_key=api_key)
+    # Configure new SDK for embeddings if available
+    global _GENAI2_CLIENT
+    if genai2 is not None:
+        _GENAI2_CLIENT = genai2.Client(api_key=api_key)
 
 
-def embed_texts(texts: List[str], model: str = "text-embedding-004") -> List[List[float]]:
+def _extract_embedding(obj: Any) -> List[float] | None:
+    # Handle google-genai shapes
+    try:
+        if hasattr(obj, "embeddings"):
+            emb = obj.embeddings
+            if isinstance(emb, list) and emb:
+                item = emb[0]
+                if hasattr(item, "values"):
+                    return list(item.values)
+                if isinstance(item, list):
+                    return list(item)
+        if hasattr(obj, "embedding"):
+            emb = getattr(obj, "embedding")
+            if hasattr(emb, "values"):
+                return list(emb.values)
+            if isinstance(emb, list):
+                return list(emb)
+    except Exception:
+        pass
+    # Handle dicts from google-generativeai
+    if isinstance(obj, dict):
+        emb = obj.get("embedding")
+        if isinstance(emb, dict) and "values" in emb:
+            return list(emb["values"])  # type: ignore[index]
+        if isinstance(emb, list):
+            return list(emb)
+    return None
+
+
+def embed_texts(texts: List[str], model: str = "gemini-embedding-001") -> List[List[float]]:
     embs: List[List[float]] = []
     dim_guess = None
     for t in tqdm(texts, desc="Embedding docs"):
         try:
-            resp = genai.embed_content(model=model, content=t, task_type="retrieval_document")
-            # generativeai returns {'embedding': [floats]} or an object with .embedding
-            vec = resp.get("embedding") if isinstance(resp, dict) else getattr(resp, "embedding", None)
+            vec = None
+            if _GENAI2_CLIENT is not None:
+                resp = _GENAI2_CLIENT.models.embed_content(model=model, contents=t)
+                vec = _extract_embedding(resp)
+            else:
+                resp = genai.embed_content(model=model, content=t, task_type="retrieval_document")
+                vec = _extract_embedding(resp)
             if dim_guess is None and isinstance(vec, list):
                 dim_guess = len(vec)
+            if vec is None:
+                raise RuntimeError("No embedding returned")
             embs.append(vec)
         except Exception as e:
             logging.error("Embedding failed: %s", e)
@@ -120,10 +168,19 @@ def embed_texts(texts: List[str], model: str = "text-embedding-004") -> List[Lis
     return embs
 
 
-def embed_query(text: str, model: str = "text-embedding-004") -> List[float]:
+def embed_query(text: str, model: str = "gemini-embedding-001") -> List[float]:
     logging.info("Embedding query with model=%s", model)
+    if _GENAI2_CLIENT is not None:
+        resp = _GENAI2_CLIENT.models.embed_content(model=model, contents=text)
+        vec = _extract_embedding(resp)
+        if vec is None:
+            raise RuntimeError("No embedding returned")
+        return vec
     resp = genai.embed_content(model=model, content=text, task_type="retrieval_query")
-    return resp.get("embedding") if isinstance(resp, dict) else getattr(resp, "embedding", None)
+    vec = _extract_embedding(resp)
+    if vec is None:
+        raise RuntimeError("No embedding returned")
+    return vec
 
 
 def generate_answer(query: str, contexts: List[Dict[str, Any]], model: str = "gemini-2.0-flash") -> str:

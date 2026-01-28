@@ -22,9 +22,8 @@ This project builds a local retrieval-augmented generation (RAG) pipeline over T
   - Keeping a single chunk per message preserves message-level granularity and reduces cost.
 
 ## 2) Search Method
-- Embeddings: `text-embedding-004` via Google AI Studio.
-- Query embedding: same model with task type `retrieval_query`.
-- Cosine similarity:
+ Embeddings: `text-embedding-001` via Google AI Studio.
+ Query embedding: same model with task type `retrieval_query`.
   - All vectors are L2-normalized; similarity computed via dot product `X @ q`.
   - Top-k indices selected by descending score.
 - Index artifacts:
@@ -32,7 +31,7 @@ This project builds a local retrieval-augmented generation (RAG) pipeline over T
   - `index/records.json` — the corresponding per-message records.
 
 ## 3) Metadata Utilization
-- In embedding:
+  - Use `text-embedding-001` with task type `retrieval_document`.
   - `source_title` and `source_region_title` are inserted alongside `data_text` as part of the composed document.
   - `data_topics`, `data_keywords`, and `hashtags` are flattened and appended as tags.
 - In generation prompt:

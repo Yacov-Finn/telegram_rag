@@ -2,6 +2,10 @@ import os
 import streamlit as st
 import streamlit_authenticator as stauth
 import google.generativeai as genai
+try:
+    from google import genai as genai2
+except Exception:
+    genai2 = None  # type: ignore
 from qdrant_utils import get_qdrant_client, search as q_search
 from dotenv import load_dotenv
 import os as _os
@@ -12,13 +16,55 @@ except Exception:
     import tomli as _toml    # Python 3.10 fallback
 
 
+_GENAI2_CLIENT = None
+
+
 def configure_genai(api_key: str):
     genai.configure(api_key=api_key)
+    global _GENAI2_CLIENT
+    if genai2 is not None:
+        _GENAI2_CLIENT = genai2.Client(api_key=api_key)
 
 
-def embed_query(text: str, model: str = "text-embedding-004"):
+def _extract_embedding(obj):
+    try:
+        if hasattr(obj, "embeddings"):
+            emb = obj.embeddings
+            if isinstance(emb, list) and emb:
+                item = emb[0]
+                if hasattr(item, "values"):
+                    return list(item.values)
+                if isinstance(item, list):
+                    return list(item)
+        if hasattr(obj, "embedding"):
+            emb = getattr(obj, "embedding")
+            if hasattr(emb, "values"):
+                return list(emb.values)
+            if isinstance(emb, list):
+                return list(emb)
+    except Exception:
+        pass
+    if isinstance(obj, dict):
+        emb = obj.get("embedding")
+        if isinstance(emb, dict) and "values" in emb:
+            return list(emb["values"])  # type: ignore[index]
+        if isinstance(emb, list):
+            return list(emb)
+    return None
+
+
+def embed_query(text: str, model: str = "gemini-embedding-001"):
+    if _GENAI2_CLIENT is not None:
+        resp = _GENAI2_CLIENT.models.embed_content(model=model, contents=text)
+        vec = _extract_embedding(resp)
+        if vec is None:
+            raise RuntimeError("No embedding returned")
+        return vec
     resp = genai.embed_content(model=model, content=text, task_type="retrieval_query")
-    return resp.get("embedding") if isinstance(resp, dict) else getattr(resp, "embedding", None)
+    vec = _extract_embedding(resp)
+    if vec is None:
+        raise RuntimeError("No embedding returned")
+    return vec
 
 
 def generate_answer(query: str, contexts, model: str = "gemini-2.0-flash") -> str:
